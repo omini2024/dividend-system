@@ -9,6 +9,8 @@
 #         annualと同じ特徴量 + 株価変化率% + 配当変化率% を使用
 # 追加2: 2回連続でモデル異常判定(flag=-1)→exclusion_candidate=true を final7.json に付与
 #         （案A: 変化率2列を月次特徴量から除外／固定閾値-0.50は廃止）
+# 追加3(案A-1): 株価連動4指標を Final7・背景とも現在株価で再計算（price_refresh.py）
+#         flag=0 は「判定不能」（株価取得不可等）で連続判定には数えない
 # ==============================
 
 import yfinance as yf
@@ -29,6 +31,8 @@ try:
 except ImportError:
     TRADE_TIMING_ENABLED = False
     print("⚠️  trade_timing が見つかりません。売買タイミング判定はスキップします。")
+
+from price_refresh import refresh_features, format_report
 
 try:
     from email_config import SMTP_SERVER, SMTP_PORT, EMAIL_ADDRESS, EMAIL_PASSWORD, TO_EMAIL
@@ -221,6 +225,8 @@ if os.path.exists(ANNUAL_RESULT_FILE):
     except Exception:
         pass
 
+refresh_report = None
+
 # 月次行をDataFrameに
 monthly_feature_rows = [r["_monthly_row"] for r in log_rows if r.get("_monthly_row")]
 monthly_tickers      = [r["ティッカー"]    for r in log_rows if r.get("_monthly_row")]
@@ -231,6 +237,24 @@ if monthly_feature_rows:
     # Final7の業種情報をdetailsから取得
     ticker_sector = {t: details[t].get("業種", "") for t in monthly_tickers}
 
+    # ── 【案A-1】株価連動4指標を現在株価で再計算（Final7・背景とも） ──
+    if not background_df.empty:
+        f7_src = pd.DataFrame([details[t] for t in monthly_tickers])
+        bg_new, f7_new, refresh_report = refresh_features(background_df, f7_src, selected_date)
+        print(format_report(refresh_report))
+        background_df = bg_new
+        f7_new = f7_new.set_index("ティッカー")
+        for col in ANOMALY_FEATURES_MONTHLY:
+            if col in f7_new.columns:
+                df_monthly[col] = f7_new.loc[monthly_tickers, col].values
+
+if monthly_feature_rows and refresh_report and refresh_report["status"] == "abort":
+    # 取得成功率不足：誤った相対評価で連続判定を進めないよう当月はスコアリング中止
+    for r in log_rows:
+        r["monthly_anomaly_score"] = np.nan
+        r["monthly_anomaly_flag"]  = 0
+    print("🛑 株価取得成功率不足のため月次異常スコアリングを中止（全社 flag=0）")
+elif monthly_feature_rows:
     # ── 全体モデル（フォールバック用） ──────────────────────────
     if not background_df.empty:
         use_base = [c for c in ANOMALY_FEATURES_BASE if c in background_df.columns]
@@ -311,9 +335,17 @@ if monthly_feature_rows:
         print(f"   全体モデルフォールバック: {', '.join(sector_fallback)}")
 
 
+# 【案A-1】Final7で株価取得不可/異常値の銘柄は当月判定不能（flag=0）
+if refresh_report and refresh_report["f7_unreliable"]:
+    for r in log_rows:
+        if r["ティッカー"] in refresh_report["f7_unreliable"]:
+            r["monthly_anomaly_flag"] = 0
+            r["問題内容"] = (r.get("問題内容") or "") + " / ⚠️株価取得不可のため月次判定不能"
+
+
 # ==============================
 # 【追加2】連続異常チェック → exclusion_candidate付与
-# 前回ログのmonthly_anomaly_scoreと比較して2回連続≤閾値ならフラグ
+# 前回（今日より前の直近確認日）と今回の monthly_anomaly_flag がともに -1 ならフラグ
 # ==============================
 exclusion_candidates = []
 
@@ -323,6 +355,8 @@ if os.path.exists(MONITOR_LOG):
         # 各ティッカーの直近1回分のスコアを取得
         if "monthly_anomaly_flag" in df_prev_log.columns and "確認日" in df_prev_log.columns:
             df_prev_log["確認日"] = pd.to_datetime(df_prev_log["確認日"])
+            # 同日再実行を「前回」と数えないよう、今日より前の行に限定
+            df_prev_log = df_prev_log[df_prev_log["確認日"] < pd.Timestamp(today.date())]
             prev_latest_flag = (
                 df_prev_log.sort_values("確認日")
                 .groupby("ティッカー")
@@ -379,6 +413,9 @@ df_log = pd.DataFrame(log_rows)
 
 if os.path.exists(MONITOR_LOG):
     df_existing = pd.read_excel(MONITOR_LOG)
+    # 同日再実行時は当日分を置き換え（重複行防止）
+    today_str = today.strftime("%Y-%m-%d")
+    df_existing = df_existing[df_existing["確認日"].astype(str).str[:10] != today_str]
     df_log = pd.concat([df_existing, df_log], ignore_index=True)
 
 df_log.to_excel(MONITOR_LOG, index=False)
@@ -412,11 +449,14 @@ if TRADE_TIMING_ENABLED:
 # anomaly scoreサマリー
 score_lines = ["■ 月次異常スコア（低いほど異常度高）"]
 for r in log_rows:
-    flag_str = "⚠️異常" if r.get("monthly_anomaly_flag") == -1 else "正常"
+    _f = r.get("monthly_anomaly_flag")
+    flag_str = "⚠️異常" if _f == -1 else ("判定不能" if _f == 0 else "正常")
     score_lines.append(
         f"  {r['ティッカー']} {r.get('会社名',''):<25} "
         f"score:{r.get('monthly_anomaly_score', 0.0):>8.4f}  [{flag_str}]"
     )
+if refresh_report:
+    score_lines.append(format_report(refresh_report))
 score_summary = "\n".join(score_lines)
 print(score_summary)
 
