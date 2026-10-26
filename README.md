@@ -16,6 +16,9 @@ dividend-system/
 ├── sell_review.py            # 売り時判定エンジン（自動売却はしない）
 ├── llm_reviewer.py           # sell_review用の定性レビュー生成（ローカルLLM）
 ├── email_config.py           # メール設定（自分で作成・git対象外）
+├── jquants_config.py         # J-Quants APIキー（自分で作成・git対象外）
+├── jquants_config.example.py # 上記のテンプレート
+├── jquants_key.py            # APIキー読み込みの共通関数（全スクリプトがこれを使う）
 ├── data_j.xlsx               # JPX上場銘柄ファイル（JPXサイトからDL）
 ├── deploy/                   # systemd ユニット（omni-2026 用）
 │   ├── dividend-monthly.service / .timer   # 月末最終取引日 18:00 に monthly_monitor
@@ -98,15 +101,19 @@ Lightプランで取得できる財務・株価データは過去5年分（Stand
 
 1. https://jpx-jquants.com にアクセスしてアカウント登録
 2. ダッシュボードの **[API Keys]** 画面でAPIキーを発行
-3. `annual_select.py` 冒頭の `JQUANTS_API_KEY` に設定（revision_watch.py などもここから読む）：
+3. テンプレートをコピーして `jquants_config.py` を作り、キーを記入：
 
-```python
-JQUANTS_API_KEY = "your_api_key_here"
+```bash
+cp jquants_config.example.py jquants_config.py && chmod 600 jquants_config.py
+nano jquants_config.py     # JQUANTS_API_KEY = "発行したキー"
 ```
 
-> ⚠️ **キーを書き込んだ annual_select.py はコミットしないこと。**
-> 2026-10 に公開リポジトリ上でキーが露出していたため、リポジトリを Private 化しキーを再発行済み。
-> 環境変数 `JQUANTS_API_KEY` が設定されていれば revision_watch.py / validation/fetch_fins.py はそちらを優先する。
+- 全スクリプト（annual_select / revision_watch / stock_ml / validation）は `jquants_key.py` 経由で読む
+- 読み込み順：環境変数 `JQUANTS_API_KEY` → `jquants_config.py`
+- `jquants_config.py` は .gitignore で除外済み。**キーをコードに直書きしないこと**
+
+> 経緯：2026-10 にキーが annual_select.py に直書きされたまま公開リポジトリ上で露出していたため、
+> リポジトリを Private 化・キーを再発行し、設定ファイル方式に移行した（`migrate_jquants_key.py` は移行用の1回限りのスクリプト）。
 
 > J-Quantsが取得できない場合、株式分割検出はyfinanceにフォールバックします。
 
@@ -381,10 +388,8 @@ AllCandidates の銘柄について、J-Quants `/fins/summary`（決算短信・
 
 ### ~~4. feature_importance.pngの日本語フォント~~ ✅ 完了
 
-### 5. J-Quants APIキーのコード外への移動
-**背景：** キーが `annual_select.py` に直書きされており、コミットすると露出する（2026-10 に発生）。  
-**方針：** `email_config.py` と同様の git 対象外ファイル（または環境変数 `JQUANTS_API_KEY`）に移し、
-`annual_select.py`・`stock_ml/` ・`revision_watch.py` の読み込み元を統一する。
+### ~~5. J-Quants APIキーのコード外への移動~~ ✅ 完了（2026-10）
+`jquants_config.py`（git対象外）＋共通関数 `jquants_key.py` に統一。
 
 ### 6. 上方修正ウォッチの効果の事後確認
 **方針：** `revision_log.csv` の検出銘柄について、3ヶ月後の超過リターンを定期的に集計し、

@@ -652,10 +652,10 @@ def main() -> None:
     if USE_JQUANTS and _JQUANTS_AVAILABLE:
         print("\n[J-Quants シグナル取得中...]")
         try:
-            import re
-            src      = (_ROOT / "annual_select.py").read_text()
-            m        = re.search(r'JQUANTS_API_KEY\s*=\s*["\']([^"\']+)["\']', src)
-            api_key  = m.group(1) if m else ""
+            import sys as _sys
+            _sys.path.insert(0, str(_ROOT))
+            from jquants_key import get_jquants_api_key
+            api_key  = get_jquants_api_key() or ""
             if api_key:
                 earnings_map, sentiment_df = jquants.load_jquants_signals(tickers, api_key)
             else:

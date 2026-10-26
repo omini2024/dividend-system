@@ -28,6 +28,7 @@ validation/fins10/
 validation/results*/
 
 # 秘密情報を含む可能性のあるファイル
+jquants_config.py
 ghp_*
 test_jquants.py
 *.bak_*

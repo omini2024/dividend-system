@@ -55,12 +55,9 @@ def jq_to_ticker(code):
 
 
 def api_key():
-    k = os.environ.get("JQUANTS_API_KEY")
-    if k:
-        return k
-    m = re.search(r'JQUANTS_API_KEY\s*=\s*["\']([^"\']+)["\']',
-                  (ROOT / "annual_select.py").read_text(encoding="utf-8"))
-    return m.group(1) if m else None
+    sys.path.insert(0, str(ROOT))
+    from jquants_key import get_jquants_api_key
+    return get_jquants_api_key()
 
 
 def num(v):

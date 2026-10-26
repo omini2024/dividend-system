@@ -255,15 +255,13 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).parent))
     import predict_stock as ps
 
-    API_KEY = ps._ROOT.parent / "dividend-system" / "annual_select.py"
-    # annual_select.py からAPIキーを読み取る
-    import re
-    src = (Path(__file__).parent.parent / "annual_select.py").read_text()
-    m   = re.search(r'JQUANTS_API_KEY\s*=\s*["\']([^"\']+)["\']', src)
-    if not m:
-        print("annual_select.py から J-Quants APIキーが見つかりません。")
+    # APIキーは jquants_key.py 経由（環境変数 → jquants_config.py）
+    sys.path.insert(0, str(Path(__file__).parent.parent))
+    from jquants_key import get_jquants_api_key
+    api_key = get_jquants_api_key()
+    if not api_key:
+        print("J-Quants APIキーが見つかりません（jquants_config.py を作成してください）。")
         sys.exit(1)
-    api_key = m.group(1)
     print(f"APIキー: {api_key[:8]}...")
 
     fund_df = ps.load_fundamentals()

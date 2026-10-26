@@ -56,7 +56,8 @@ JPX_FILE   = "data_j.xlsx"
 OUTPUT_DIR = "output"
 ANNUAL_RESULT_FILE = os.path.join(OUTPUT_DIR, "annual_result.xlsx")
 FINAL7_JSON        = os.path.join(OUTPUT_DIR, "final7.json")
-JQUANTS_API_KEY    = "RtZSrXhB8a2ytDc-iT-Q1zFNz0II1rSj8f9wfREEvrc"  # J-Quants APIキー
+from jquants_key import get_jquants_api_key
+JQUANTS_API_KEY    = get_jquants_api_key()  # jquants_config.py または環境変数から読む（直書き禁止）
  
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -199,9 +200,11 @@ SPLIT_WATCH_MONTHS = 3    # 何ヶ月以内の分割を警戒対象にするか
  
 # J-Quantsクライアントを初期化（グローバルで1回だけ）
 try:
-    _jquants_client = jquantsapi.ClientV2(api_key=JQUANTS_API_KEY)
+    _jquants_client = jquantsapi.ClientV2(api_key=JQUANTS_API_KEY) if JQUANTS_API_KEY else None
 except Exception:
     _jquants_client = None
+if _jquants_client is None:
+    print("⚠️  J-Quants APIキー未設定または接続失敗 → 株式分割検出は yfinance にフォールバックします")
  
 def check_recent_split(stock, months=SPLIT_WATCH_MONTHS):
     """

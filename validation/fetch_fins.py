@@ -7,7 +7,7 @@ J-Quants /fins/summary（決算短信サマリー・業績予想修正）を、�
   cd ~/dividend-system && .venv/bin/python validation/fetch_fins.py
   Standardプラン(10年分)の場合:  ... fetch_fins.py --out fins10 --interval 0.55
 
-- APIキーは環境変数 JQUANTS_API_KEY、なければ annual_select.py の JQUANTS_API_KEY を読む
+- APIキーは jquants_key.py 経由（環境変数 JQUANTS_API_KEY → jquants_config.py）
 - Lightプランは過去5年分。取得済み銘柄はスキップ（再実行で続きから）
 - レート制限（Light: 60回/分）に合わせて1.1秒間隔
 """
@@ -27,14 +27,12 @@ PRICES = BASE / "prices"
 
 
 def api_key():
-    k = os.environ.get("JQUANTS_API_KEY")
-    if k:
-        return k
-    m = re.search(r'JQUANTS_API_KEY\s*=\s*["\']([^"\']+)["\']',
-                  (ROOT / "annual_select.py").read_text(encoding="utf-8"))
-    if not m:
-        sys.exit("APIキーが見つかりません（環境変数 JQUANTS_API_KEY を設定してください）")
-    return m.group(1)
+    sys.path.insert(0, str(ROOT))
+    from jquants_key import get_jquants_api_key
+    try:
+        return get_jquants_api_key(required=True)
+    except RuntimeError as e:
+        sys.exit(str(e))
 
 
 def to_jq(ticker):
