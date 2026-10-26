@@ -446,6 +446,19 @@ if TRADE_TIMING_ENABLED:
     timing_changed, timing_report = trade_timing.analyze_trade_timing()
     print(timing_report)
 
+# ==============================
+# 業績予想の上方修正（revision_watch.py）
+# ==============================
+revision_report = ""
+try:
+    import revision_watch
+    revision_watch.check_revisions(verbose=False)      # 日次タイマー未実行分を補完
+    revision_report = revision_watch.monthly_summary(today.strftime("%Y-%m"))
+    print(revision_report)
+except Exception as e:
+    revision_report = f"■ 業績予想の上方修正: 取得失敗（{type(e).__name__}: {e}）"
+    print(revision_report)
+
 # anomaly scoreサマリー
 score_lines = ["■ 月次異常スコア（低いほど異常度高）"]
 for r in log_rows:
@@ -483,6 +496,8 @@ if alerts or exclusion_candidates:
         lines.append(exclusion_timing_report)
     if timing_changed:
         lines.append(timing_report)
+    if revision_report:
+        lines.append("\n" + revision_report)
     lines.append(f"\n監視ログ: {MONITOR_LOG}")
     body = "\n".join(lines)
     send_alert(f"【配当システム】{today.strftime('%Y年%m月')} 要確認銘柄あり", body)
@@ -495,6 +510,7 @@ else:
         + score_summary
         + (("\n" + exclusion_timing_report) if exclusion_timing_report else "")
         + (("\n" + timing_report) if timing_changed else "")
+        + (("\n\n" + revision_report) if revision_report else "")
         + f"\n\n監視ログ: {MONITOR_LOG}"
     )
     send_alert(f"【配当システム】{today.strftime('%Y年%m月')} 月次監視完了", body)

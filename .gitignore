@@ -20,3 +20,14 @@ _backup/
 *.ipynb
 apply_monthly_patch.py
 reset_exclusion_flags.py
+
+# 検証用データ・結果（validation/）
+validation/prices/
+validation/fins/
+validation/fins10/
+validation/results*/
+
+# 秘密情報を含む可能性のあるファイル
+ghp_*
+test_jquants.py
+*.bak_*

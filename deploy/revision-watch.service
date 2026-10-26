@@ -1,0 +1,10 @@
+[Unit]
+Description=J-Quants earnings forecast revision watch (AllCandidates)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=toshiyuki
+WorkingDirectory=/home/toshiyuki/dividend-system
+ExecStart=/home/toshiyuki/dividend-system/.venv/bin/python3 /home/toshiyuki/dividend-system/revision_watch.py --mail

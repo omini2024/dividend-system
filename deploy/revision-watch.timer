@@ -1,0 +1,9 @@
+[Unit]
+Description=Run revision watch on weekday evenings (after J-Quants 18:00 update)
+
+[Timer]
+OnCalendar=Mon..Fri 19:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
