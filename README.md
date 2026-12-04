@@ -130,6 +130,9 @@ EMAIL_PASSWORD = "xxxx xxxx xxxx xxxx"   # Gmailアプリパスワード
 TO_EMAIL      = "your_address@gmail.com"
 ```
 
+> **宛先の注意（2026-12）：** `TO_EMAIL` を送信元（`EMAIL_ADDRESS`）と同じにすると、Gmail では「自分宛て」の送信済みメール扱いになり、
+> 自動転送の対象になりません。転送先でまとめて受け取る場合は、`TO_EMAIL` に最終的に読む受信箱のアドレスを直接指定してください。
+
 > **Gmailアプリパスワードの取得方法**
 > 1. Googleアカウント → セキュリティ → 2段階認証をON
 > 2. 「アプリパスワード」を検索 → 新しいパスワードを生成
@@ -153,6 +156,12 @@ systemctl list-timers dividend-monthly.timer revision-watch.timer
 | revision-watch.timer | 平日 19:10（J-Quants 18:00 更新後） | revision_watch.py --mail |
 
 ログ確認: `journalctl -u dividend-monthly.service -n 50` / `journalctl -u revision-watch.service -n 20`
+
+### 7. 複数PCでの運用（Syncthing）
+- プロジェクトフォルダは Syncthing で3台（omni-2026 / Mac mini / MacBook Air）に同期している。
+- **タイマーによる自動実行は omni-2026 だけ**で有効にする。他のPCで有効にすると、同じメールが重複して送られる。
+- `output/`（ログ・final7.json）も同期されるため、他のPCで本番用スクリプトを手動実行しない。検証は `validation/` で行う。
+- `email_config.py`・`jquants_config.py` も同期されるが、git には含めない（.gitignore 済み）。
 
 ---
 
@@ -394,3 +403,6 @@ AllCandidates の銘柄について、J-Quants `/fins/summary`（決算短信・
 ### 6. 上方修正ウォッチの効果の事後確認
 **方針：** `revision_log.csv` の検出銘柄について、3ヶ月後の超過リターンを定期的に集計し、
 検証時の効果（+0.7〜1.4%）が運用でも続いているか確認する。
+
+### 7. 月次メールの上方修正一覧の簡略化（急がない）
+**方針：** 配当スコア100位以内は詳細を表示し、それより下位は件数のみに簡略化する。

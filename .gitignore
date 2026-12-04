@@ -32,3 +32,9 @@ jquants_config.py
 ghp_*
 test_jquants.py
 *.bak_*
+
+# ローカル専用（Syncthing設定・ログ・旧控え・試験用）
+.stignore
+logs.log
+files.zip
+test_split.py
