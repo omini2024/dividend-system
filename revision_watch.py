@@ -13,6 +13,7 @@ revision_watch.py — 業績予想の上方修正ウォッチ（配当株候補 
   1. 前回確認日〜今日の開示を J-Quants /fins/summary から日付指定で取得（1日1回の呼び出し）
   2. 銘柄ごとに「決算期別の直近会社予想」を状態ファイルに保持し、新しい予想と比較
   3. +10% 以上の上方修正（E1）と、Final7 保有銘柄の -10% 以上の下方修正を報告
+     各行に AllCandidates 内の総合点順位（例: 順位 38/240）を表示
 
 使い方:
   単独実行（毎営業日の実行を推奨）: .venv/bin/python revision_watch.py [--mail] [--days 7]
@@ -21,6 +22,9 @@ revision_watch.py — 業績予想の上方修正ウォッチ（配当株候補 
 ファイル:
   output/revision_state.json  直近予想の状態（初回は validation/fins10 または fins から自動構築）
   output/revision_log.csv     検出したイベントの履歴
+
+変更履歴:
+  2026-10-28 件名の件数を本文と一致（上方修正件数＋Final7下方修正件数）、候補順位の表示を追加
 """
 import argparse
 import json
@@ -44,6 +48,7 @@ SEED_DIRS = [ROOT / "validation" / "fins10", ROOT / "validation" / "fins"]
 TH = 0.10            # 修正率の閾値（検証と同じ値。変更しないこと）
 HOLD_NOTE = "目安: 開示翌営業日に買い、約3ヶ月（60営業日）"
 API_INTERVAL = 1.1   # Light: 60回/分
+SCORE_COL = "総合点"  # AllCandidates の順位付けに使う列
 
 
 # ============================================================
@@ -89,6 +94,30 @@ def universe():
         for x in d.get("tickers", []) if isinstance(d.get("tickers"), list) else []:
             final7.add(x)
     return names, final7
+
+
+def candidate_ranks():
+    """AllCandidates 内の総合点順位を {ティッカー: "順位/母数"} で返す（列がなければ空）。"""
+    if not ANNUAL_RESULT.exists():
+        return {}
+    try:
+        df = pd.read_excel(ANNUAL_RESULT, sheet_name="AllCandidates")
+    except Exception as e:
+        print(f"[revision_watch] 順位の取得に失敗: {type(e).__name__}: {str(e)[:120]}")
+        return {}
+    if SCORE_COL not in df.columns:
+        print(f"[revision_watch] 列 '{SCORE_COL}' がないため順位表示を省略")
+        return {}
+    s = pd.to_numeric(df[SCORE_COL], errors="coerce")
+    rk = s.rank(ascending=False, method="min")
+    n = int(s.notna().sum())
+    return {t: f"{int(r)}/{n}" for t, r in zip(df["ティッカー"].astype(str), rk) if r == r}
+
+
+def rank_text(v):
+    """ログ由来の NaN などを除き、表示用の順位文字列を返す。"""
+    v = "" if v is None else str(v)
+    return f" 順位 {v}" if v and v.lower() != "nan" else ""
 
 
 # ============================================================
@@ -166,6 +195,7 @@ def check_revisions(days=None, client=None, verbose=True):
     tickers = set(names) | final7
     if not tickers:
         return "■ 業績予想の修正: 候補リスト(annual_result.xlsx)がないためスキップ", pd.DataFrame()
+    ranks = candidate_ranks()
 
     st = json.loads(STATE_FILE.read_text(encoding="utf-8")) if STATE_FILE.exists() else build_seed_state(tickers)
     if st is None:
@@ -217,6 +247,7 @@ def check_revisions(days=None, client=None, verbose=True):
                     "旧予想(百万円)": round(old / 1e6), "Final7": tk in final7,
                     "決算期末": str(r.get("CurFYEn"))[:10],
                     "指標": "営業利益" if st["tickers"][tk]["metric"] == "OP" else "経常利益",
+                    "候補順位": ranks.get(tk, ""),
                 })
         st["last_date"] = max(st["last_date"], str(allrows["DiscDate"].max())[:10])
 
@@ -249,7 +280,8 @@ def format_report(ev_df, start, end):
         for r in up.sort_values("修正率%", ascending=False).to_dict("records"):
             star = " ★Final7" if r["Final7"] else ""
             lines.append(f"    {r['開示日']} {r['ティッカー']} {r['会社名'][:18]:<18} {r.get('指標', '営業利益')}予想 "
-                         f"{r['修正率%']:+.1f}%（{r['旧予想(百万円)']:,}→{r['新予想(百万円)']:,}百万円）{star}")
+                         f"{r['修正率%']:+.1f}%（{r['旧予想(百万円)']:,}→{r['新予想(百万円)']:,}百万円）"
+                         f"{rank_text(r.get('候補順位'))}{star}")
         lines.append("  ※ 検証上の優位性は小さく勝率は5割未満。購入時期の参考情報として扱う")
     if not dn.empty:
         lines.append(f"  Final7 下方修正 {len(dn)} 件（保有銘柄の確認用）")
@@ -258,27 +290,51 @@ def format_report(ev_df, start, end):
     return "\n".join(lines)
 
 
+TOP_RANK, MID_RANK = 100, 200          # 詳しく表示する順位 / 件数だけ示す区切り
+
+
 def monthly_summary(month=None):
-    """revision_log.csv から当月（開示日ベース）の上方修正を集計したレポート。monthly_monitor 用。"""
+    """revision_log.csv から当月（開示日ベース）の上方修正を集計したレポート。monthly_monitor 用。
+    配当スコア TOP_RANK 位以内（と Final7）だけを順位順に表示し、それより下は件数のみ。"""
     month = month or date.today().strftime("%Y-%m")
     if not LOG_FILE.exists():
         return f"■ 業績予想の上方修正（{month}）: 記録なし"
     log = pd.read_csv(LOG_FILE, dtype=str)
     m = log[log["開示日"].str.startswith(month)]
     up = m[m["種類"] == "上方修正"].copy()
-    lines = [f"■ 業績予想の上方修正（{month} 開示, AllCandidates 対象）: {len(up)} 件"]
+    up["r"] = pd.to_numeric(up["修正率%"], errors="coerce")
+    up["rank"] = pd.to_numeric(up["候補順位"].astype(str).str.extract(r"(\d+)")[0], errors="coerce")
+    is7 = up["Final7"].astype(str) == "True"
+    show = up[(up["rank"] <= TOP_RANK) | is7].sort_values(["rank", "r"], ascending=[True, False])
+    lines = [f"■ 業績予想の上方修正（{month} 開示, 配当スコア {TOP_RANK}位以内）: {len(show)} 件（全 {len(up)} 件）"]
+    for r in show.to_dict("records"):
+        star = " ★Final7" if str(r["Final7"]) == "True" else ""
+        lines.append(f"    {r['開示日']} {r['ティッカー']} {str(r['会社名'])[:18]:<18} {r['r']:+.1f}%"
+                     f"{rank_text(r.get('候補順位'))}{star}")
+    if not up.empty and show.empty:
+        lines.append("    該当なし")
+    rest = up.drop(show.index)
+    if not rest.empty:
+        mid = int(((rest["rank"] > TOP_RANK) & (rest["rank"] <= MID_RANK)).sum())
+        low = int((rest["rank"] > MID_RANK).sum())
+        na = int(rest["rank"].isna().sum())
+        lines.append(f"  {TOP_RANK + 1}〜{MID_RANK}位: {mid} 件 / {MID_RANK + 1}位以下: {low} 件"
+                     + (f" / 順位なし: {na} 件" if na else "") + f"（{LOG_FILE.name} 参照）")
     if not up.empty:
-        up["r"] = up["修正率%"].astype(float)
-        for r in up.sort_values("r", ascending=False).head(30).to_dict("records"):
-            star = " ★Final7" if str(r["Final7"]) == "True" else ""
-            lines.append(f"    {r['開示日']} {r['ティッカー']} {str(r['会社名'])[:18]:<18} {r['r']:+.1f}%{star}")
-        if len(up) > 30:
-            lines.append(f"    …ほか {len(up) - 30} 件（{LOG_FILE.name} 参照）")
         lines.append("  ※ 購入時期の参考情報（優位性は小さく勝率5割未満）。修正率が極端な銘柄は会計変更等の可能性も確認")
     dn = m[(m["種類"] == "下方修正") & (m["Final7"].astype(str) == "True")]
     for r in dn.to_dict("records"):
         lines.append(f"  ⚠ Final7 下方修正: {r['開示日']} {r['ティッカー']} {r['会社名']} {float(r['修正率%']):+.1f}%")
     return "\n".join(lines)
+
+def mail_subject(ev):
+    """件名の件数を本文の表示対象（上方修正＋Final7下方修正）と一致させる。"""
+    n_up = int((ev["種類"] == "上方修正").sum()) if not ev.empty else 0
+    n_dn7 = int(((ev["種類"] == "下方修正") & ev["Final7"].astype(bool)).sum()) if not ev.empty else 0
+    subj = f"【配当システム】上方修正ウォッチ {date.today():%m/%d} 上方{n_up}件"
+    if n_dn7:
+        subj += f" / Final7下方{n_dn7}件"
+    return subj
 
 
 def main():
@@ -296,7 +352,7 @@ def main():
             from email.mime.text import MIMEText
             msg = MIMEText(report, "plain", "utf-8")
             msg["From"], msg["To"] = EMAIL_ADDRESS, TO_EMAIL
-            msg["Subject"] = f"【配当システム】上方修正ウォッチ {date.today():%m/%d} {len(ev)}件"
+            msg["Subject"] = mail_subject(ev)
             with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as s:
                 s.starttls()
                 s.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
